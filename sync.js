@@ -27,6 +27,7 @@ export async function init(h) {
     const { data } = await client.auth.getSession();
     user = data.session?.user ?? null;
     if (!user) return setStatus({ state: 'logged-out' });
+    hooks.login?.(user.email);
     await syncNow();
   } catch (e) {
     setStatus({ state: 'error', message: String(e.message || e) });
@@ -55,6 +56,7 @@ export async function connect({ email, password }) {
     throw error;
   }
   user = data.user ?? data.session?.user ?? null;
+  if (user) hooks.login?.(user.email);
   await syncNow();
 }
 

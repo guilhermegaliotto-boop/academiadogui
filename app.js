@@ -1,5 +1,5 @@
 import { CATALOG } from './catalog.js';
-import { DEFAULT_WORKOUTS, DATA_VERSION, MUSCLES } from './data.js';
+import { DEFAULT_WORKOUTS, DATA_VERSION, MUSCLES, PROFILES, profileFor } from './data.js';
 import * as Sync from './sync.js';
 import * as St from './stats.js';
 
@@ -124,11 +124,28 @@ const setStr = (s) => {
 };
 const setsText = (sets) => sets.filter((s) => s.done).map(setStr).join(' · ');
 
+const appTitle = () => profileFor(S.owner).title;
+
+// próximo da sequência, pulando treinos opcionais (ex.: D "quando der")
 function suggestedNext() {
-  const last = S.sessions[0];
-  if (!last) return S.workouts[0]?.id;
-  const i = S.workouts.findIndex((w) => w.id === last.workoutId);
-  return S.workouts[(i + 1) % S.workouts.length]?.id;
+  const seq = S.workouts.filter((w) => !w.optional);
+  if (!seq.length) return S.workouts[0]?.id;
+  const last = S.sessions.find((s) => seq.some((w) => w.id === s.workoutId));
+  if (!last) return seq[0].id;
+  const i = seq.findIndex((w) => w.id === last.workoutId);
+  return seq[(i + 1) % seq.length].id;
+}
+
+// Login: define o dono dos dados deste aparelho e carrega o treino do perfil na primeira vez.
+function onLogin(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!email || S.owner === email) return;
+  if (S.owner && S.owner !== email) { S = fresh(); ui.view = null; ui.open = null; }
+  S.owner = email;
+  const prof = PROFILES[email];
+  if (prof) { S.workouts = structuredClone(prof.workouts); S.workoutsUpdatedAt = 1; }
+  localStorage.setItem(KEY, JSON.stringify(S));
+  render();
 }
 
 // ---------- treino em andamento ----------
@@ -372,7 +389,7 @@ function viewHome() {
     </button>`;
   }).join('');
   return `<main class="page">
-    <header class="top"><div><span class="eyebrow">Academia do Gui</span><h1>Treinos</h1></div><div class="kpi"><b>${week.length}</b><small>nesta semana</small></div></header>
+    <header class="top"><div><span class="eyebrow">${esc(appTitle())}</span><h1>Treinos</h1></div><div class="kpi"><b>${week.length}</b><small>nesta semana</small></div></header>
     ${weekStrip()}
     ${['ok', 'syncing'].includes(ui.sync.state) || ui.sync.email ? '' : `<button class="cloud" data-act="tab" data-tab="settings"><span>☁️</span><div class="grow"><b>Salve seus treinos na nuvem</b><small>Entre com e-mail e senha em Ajustes</small></div><span class="chev">›</span></button>`}
     ${resume}${hero}
@@ -491,7 +508,7 @@ function swapModal() {
 }
 
 function viewHistory() {
-  if (!S.sessions.length) return `<main class="page"><header class="top"><div><span class="eyebrow">Academia do Gui</span><h1>Histórico</h1></div></header><p class="empty">Nenhum treino registrado ainda.<br>Comece um treino na aba Treinos.</p></main>`;
+  if (!S.sessions.length) return `<main class="page"><header class="top"><div><span class="eyebrow">${esc(appTitle())}</span><h1>Histórico</h1></div></header><p class="empty">Nenhum treino registrado ainda.<br>Comece um treino na aba Treinos.</p></main>`;
   let lastMonth = '';
   const rows = S.sessions.map((s) => {
     const month = new Date(s.startedAt).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -504,7 +521,7 @@ function viewHistory() {
       <div class="r"><b class="mono">${fmtDur(s.endedAt - s.startedAt, true)}</b><small>${done}/${s.exercises.length}</small></div>
     </button>`;
   }).join('');
-  return `<main class="page"><header class="top"><div><span class="eyebrow">Academia do Gui</span><h1>Histórico</h1></div><div class="kpi"><b>${S.sessions.length}</b><small>treinos</small></div></header><div class="list">${rows}</div></main>`;
+  return `<main class="page"><header class="top"><div><span class="eyebrow">${esc(appTitle())}</span><h1>Histórico</h1></div><div class="kpi"><b>${S.sessions.length}</b><small>treinos</small></div></header><div class="list">${rows}</div></main>`;
 }
 
 function viewSession(id) {
@@ -535,7 +552,7 @@ function viewSession(id) {
 // ---------- aba Dados ----------
 function viewData() {
   const seg = `<div class="seg"><button class="${ui.dataMode === 'ex' ? 'on' : ''}" data-act="dmode" data-mode="ex">Exercícios</button><button class="${ui.dataMode === 'groups' ? 'on' : ''}" data-act="dmode" data-mode="groups">Grupos musculares</button></div>`;
-  const header = `<header class="top"><div><span class="eyebrow">Academia do Gui</span><h1>Dados</h1></div></header>`;
+  const header = `<header class="top"><div><span class="eyebrow">${esc(appTitle())}</span><h1>Dados</h1></div></header>`;
   if (!S.sessions.length) return `<main class="page">${header}${seg}<p class="empty">Os gráficos aparecem depois do primeiro treino salvo.</p></main>`;
   return `<main class="page">${header}${seg}${ui.dataMode === 'groups' ? dataGroups() : dataExercises()}</main>`;
 }
@@ -689,7 +706,7 @@ function viewSettings() {
     error: 'Erro: ' + esc(st.message || ''),
   }[st.state] || '';
   return `<main class="page">
-    <header class="top"><div><span class="eyebrow">Academia do Gui</span><h1>Ajustes</h1></div></header>
+    <header class="top"><div><span class="eyebrow">${esc(appTitle())}</span><h1>Ajustes</h1></div></header>
 
     <section class="card">
       <h3>⏱ Descanso entre séries</h3>
@@ -784,7 +801,7 @@ document.addEventListener('click', (ev) => {
     case 'rest': S.settings.rest = Number(el.dataset.v); save(); break;
     case 'resetw':
       if (!confirm('Voltar este treino para a lista original?')) return;
-      w.exercises = structuredClone(DEFAULT_WORKOUTS.find((d) => d.id === wid)?.exercises || w.exercises); touchW(); break;
+      w.exercises = structuredClone(profileFor(S.owner).workouts.find((d) => d.id === wid)?.exercises || w.exercises); touchW(); break;
     case 'up': case 'down': { const j = act === 'up' ? i - 1 : i + 1; [w.exercises[i], w.exercises[j]] = [w.exercises[j], w.exercises[i]]; touchW(); break; }
     case 'rm': if (!confirm(`Remover “${w.exercises[i].name}”?`)) return; w.exercises.splice(i, 1); touchW(); break;
     case 'addex': w.exercises.push({ id: uid(), name: 'Novo exercício', sets: 3, reps: '10–12', machineId: null, muscles: { p: ['Peito'], s: [] } }); touchW(); break;
@@ -837,6 +854,8 @@ app.addEventListener('submit', async (ev) => {
   if (ev.target.id !== 'syncform') return;
   ev.preventDefault();
   const fd = new FormData(ev.target);
+  const email = String(fd.get('email') || '').trim().toLowerCase();
+  if (S.owner && S.owner !== email && !confirm(`Este aparelho está com os treinos de ${S.owner}. Entrar como ${email}? (Os dados de ${S.owner} continuam salvos na nuvem.)`)) return;
   try {
     await Sync.connect({ email: fd.get('email'), password: fd.get('password') });
   } catch (e) {
@@ -877,6 +896,7 @@ render();
 
 Sync.init({
   get: () => S,
+  login: onLogin,
   apply: (merged) => {
     const before = JSON.stringify(S);
     S = { ...fresh(), ...merged, settings: { ...fresh().settings, ...(merged.settings || {}) } };
