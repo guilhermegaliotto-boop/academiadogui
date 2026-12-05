@@ -1,5 +1,5 @@
 // Service worker: funciona offline e guarda as fotos das máquinas depois da primeira vez.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`;
 const IMGS = 'machine-photos';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'catalog.js', 'sync.js', 'stats.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];

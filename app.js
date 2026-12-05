@@ -54,7 +54,7 @@ function repairSessions(state) {
 
 let S = load();
 const repairedOnLoad = repairSessions(S);
-const ui = { tab: 'home', view: null, open: null, sync: { state: 'logged-out' }, toast: null, dataMode: 'ex', swap: null };
+const ui = { tab: 'home', view: null, open: null, sync: { state: 'logged-out' }, toast: null, dataMode: 'ex', swap: null, extra: false };
 
 function save({ sync = true } = {}) {
   if (S.active) S.active.updatedAt = Date.now();
@@ -339,7 +339,7 @@ function render() {
     ui.view = null;
     html = { history: viewHistory, settings: viewSettings, data: viewData }[ui.tab]?.() ?? viewHome();
   }
-  app.innerHTML = html + (ui.view ? '' : nav()) + (ui.swap ? swapModal() : '');
+  app.innerHTML = html + (ui.view ? '' : nav()) + (ui.swap ? swapModal() : '') + (ui.extra && S.active ? extraModal() : '');
   tick();
 }
 
@@ -483,8 +483,64 @@ function viewActive() {
     </header>
     <main class="page active">
       <ul class="exlist">${a.exercises.map(exCard).join('')}</ul>
+      <button class="btn ghost big addx" data-act="addextra">+ Adicionar exercício ao treino de hoje</button>
       <div class="row2 foot"><button class="btn ghost danger" data-act="cancel">Descartar</button><button class="btn primary" data-act="finish">Finalizar treino</button></div>
     </main>`;
+}
+
+// ---------- exercício extra (fora do treino) ----------
+const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+function guessMuscles(name) {
+  const n = norm(name);
+  const rules = [
+    [/inverso|face|desenvolv|elevacao lateral|ombro|militar/, 'Ombros'],
+    [/abdu|gluteo|pelvica|coice|4 apoios|quadril/, 'Glúteos'],
+    [/adutora/, 'Adutores'],
+    [/panturrilha/, 'Panturrilha'],
+    [/flexora|stiff|ghd|terra|romana/, 'Posteriores'],
+    [/extensora|agach|leg|hack|squat|sissy|bulgaro|avanco|pendulo|smith/, 'Quadríceps'],
+    [/triceps|frances|paralela|dip|testa|pulley|corda/, 'Tríceps'],
+    [/rosca|biceps|scott|martelo/, 'Bíceps'],
+    [/puxada|remada|pulldown|dorsal|costas|row|barra fixa/, 'Costas'],
+    [/supino|peito|voador|crucifixo|peck|crossover|cross over|chest/, 'Peito'],
+  ];
+  const hit = rules.find(([re]) => re.test(n));
+  return hit ? { p: [hit[1]], s: [] } : null;
+}
+
+function addExtra(def) {
+  const a = S.active;
+  if (a.exercises.some((e) => e.exId === def.id)) { toast('Esse exercício já está no treino de hoje'); return; }
+  a.exercises.push({
+    exId: def.id, baseId: def.id, name: def.name, machineId: def.machineId ?? null, reps: def.reps || '10–12',
+    muscles: def.muscles || guessMuscles(def.name), extra: true,
+    startedAt: null, doneAt: null, skipped: false,
+    sets: buildSets(def.id, Number(def.sets) || 3),
+  });
+  ui.extra = false;
+  makeCurrent(def.id);
+  save(); render();
+  document.querySelector('.ex.open')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  toast(`${def.name} adicionado`);
+}
+
+function extraModal() {
+  const inToday = new Set(S.active.exercises.map((e) => e.exId));
+  const mine = [];
+  for (const w of S.workouts) for (const e of w.exercises) {
+    for (const x of [e, ...(e.alts || []).map((a) => ({ ...e, ...a }))]) if (!inToday.has(x.id) && !mine.some((m) => m.id === x.id)) mine.push({ ...x, wid: w.id });
+  }
+  return `<div class="modal" data-act="closeextra"><div class="sheet" data-stop>
+    <span class="eyebrow">Treino de hoje</span><h2>Adicionar exercício</h2>
+    <input class="search" placeholder="Buscar exercício ou máquina…" data-act-input="xfilter">
+    <div class="xfree"><input id="xname" placeholder="Ou digite o nome (ex.: Stiff com barra)"><button class="btn primary sm" data-act="xfree">Adicionar</button></div>
+    <h3 class="sec">Dos seus treinos</h3>
+    <div class="list">${mine.map((e) => `<button class="prow pick xitem" data-act="xpick" data-id="${esc(e.id)}" data-name="${esc(norm(e.name + ' ' + (machine(e.machineId)?.name || '')))}">
+      ${photo(e.machineId, 'ph-sm')}<div class="grow"><b>${esc(e.name)}</b><small>Treino ${esc(e.wid)} · ${e.sets} × ${esc(e.reps)}</small></div></button>`).join('')}</div>
+    <h3 class="sec">Máquinas Cimerian</h3>
+    <div class="grid">${CATALOG.map((m) => `<button class="gitem xitem" data-act="xmachine" data-mid="${m.id}" data-name="${esc(norm(m.name))}">${photo(m.id, 'ph-fill')}<span>${esc(m.name)}</span></button>`).join('')}</div>
+    <button class="link full" data-act="closeextra">Cancelar</button>
+  </div></div>`;
 }
 
 function swapModal() {
@@ -586,12 +642,26 @@ function dataExercises() {
       }).join('');
     return `<h3 class="sec"><span class="tag">${esc(w.id)}</span> ${esc(w.subtitle)}</h3><div class="list">${rows}</div>`;
   }).join('');
-  return overview() + `<p class="muted small">Toque num exercício para ver a evolução de carga, o tempo e a análise.</p>` + blocks;
+  const known = defsMap();
+  const extras = new Map();
+  for (const s of S.sessions) for (const e of s.exercises) if (!known.has(e.exId) && !extras.has(e.exId)) extras.set(e.exId, e);
+  const extraRows = [...extras.values()].map((e) => ({ e, h: St.exerciseHistory(S.sessions, e.exId) })).filter(({ h }) => h.length).map(({ e, h }) => {
+    const last = h.at(-1);
+    return `<button class="drow" data-act="exstats" data-id="${esc(e.exId)}">${photo(e.machineId, 'ph-xs')}
+      <div class="grow"><b>${esc(e.name)}</b><small>${kg(last.top.w)} kg × ${last.top.r} · ${h.length} sessõ${h.length > 1 ? 'es' : 'ão'}</small></div>
+      ${h.length > 1 ? St.sparkline(h.map((x) => x.e1rm)) : ''}</button>`;
+  }).join('');
+  return overview() + `<p class="muted small">Toque num exercício para ver a evolução de carga, o tempo e a análise.</p>` + blocks
+    + (extraRows ? `<h3 class="sec">Extras</h3><div class="list">${extraRows}</div>` : '');
 }
 
 function viewExStats(id) {
-  const def = defsMap().get(id);
   const h = St.exerciseHistory(S.sessions, id);
+  let def = defsMap().get(id);
+  if (!def) { // exercício extra: usa os dados da sessão
+    const e = S.sessions.flatMap((s) => s.exercises).find((x) => x.exId === id);
+    if (e) def = { id, name: e.name, machineId: e.machineId, reps: e.reps || '10–12', sets: e.sets.length };
+  }
   if (!def || !h.length) { ui.view = null; ui.tab = 'data'; return viewData(); }
   const last = h.at(-1), first = h[0];
   const best = h.reduce((a, b) => (b.e1rm > a.e1rm ? b : a));
@@ -788,6 +858,15 @@ document.addEventListener('click', (ev) => {
     case 'complete': return completeExercise(id);
     case 'skip': return skipExercise(id);
     case 'swap': ui.swap = id; break;
+    case 'addextra': ui.extra = true; break;
+    case 'closeextra': ui.extra = false; break;
+    case 'xpick': { const d = defsMap().get(id); if (d) return addExtra(d); return; }
+    case 'xmachine': { const m = machine(Number(el.dataset.mid)); if (m) return addExtra({ id: `x-m${m.id}`, name: m.name.replace(/^M[aá]quina\s+/i, '').replace(/\s*-\s*\d+\s*kg$/i, ''), machineId: m.id }); return; }
+    case 'xfree': {
+      const name = document.getElementById('xname')?.value.trim();
+      if (!name) { toast('Digite o nome do exercício'); return; }
+      return addExtra({ id: `x-${norm(name).replace(/[^a-z0-9]+/g, '-')}`, name, machineId: null });
+    }
     case 'doswap': return swapExercise(id, el.dataset.alt);
     case 'closeswap': ui.swap = null; break;
     case 'finish': return finishWorkout();
@@ -837,6 +916,9 @@ app.addEventListener('input', (ev) => {
     touchW();
   } else if (el.dataset.wfield) {
     workout(el.dataset.wid)[el.dataset.wfield] = el.value; touchW();
+  } else if (el.dataset.actInput === 'xfilter') {
+    const q = norm(el.value);
+    document.querySelectorAll('.xitem').forEach((g) => { g.hidden = q && !q.split(/\s+/).every((t) => g.dataset.name.includes(t)); });
   } else if (el.dataset.actInput === 'filter') {
     const norm = (s) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
     const q = norm(el.value);
